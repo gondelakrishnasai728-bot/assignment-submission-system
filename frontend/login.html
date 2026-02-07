@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <title>Secure Assignment System - Login</title>
+    <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="layout">
+    <div class="card">
+        <div class="header-row">
+            <div>
+                <h1>Secure Assignment Portal</h1>
+                <p class="subtitle">Sign in with your college ID to upload or review assignments.</p>
+            </div>
+            <span class="tag small">Demo</span>
+        </div>
+
+        <div class="form-grid">
+            <div>
+                <label for="role">Login as</label>
+                <select id="role">
+                    <option value="student">Student</option>
+                    <option value="faculty">Faculty</option>
+                </select>
+            </div>
+            <div>
+                <label for="college_id">College ID</label>
+                <input id="college_id" type="text" placeholder="e.g. STU001 or FAC001" />
+            </div>
+            <div>
+                <label for="password">Password</label>
+                <input id="password" type="password" placeholder="Password" />
+            </div>
+        </div>
+
+        <div class="btn-row">
+            <button class="btn-primary" onclick="handleLogin()">Sign in securely</button>
+        </div>
+
+        <div id="status" class="status small"></div>
+
+        <p class="small muted" style="margin-top:1rem;">
+            Sample accounts: <br />
+            Student → ID <code>STU001</code>, Password <code>student001</code><br />
+            Faculty → ID <code>FAC001</code>, Password <code>faculty001</code>
+        </p>
+    </div>
+</div>
+
+<script>
+    // Same origin when frontend is served by backend (local + deployed)
+    const API_BASE = "";
+
+    function setStatus(message, isError = false) {
+        const el = document.getElementById("status");
+        el.textContent = message || "";
+        el.className = "status small " + (isError ? "error" : "success");
+    }
+
+    async function handleLogin() {
+        setStatus("Signing in...");
+        const collegeId = document.getElementById("college_id").value.trim();
+        const password = document.getElementById("password").value;
+
+        if (!collegeId || !password) {
+            setStatus("College ID and password are required.", true);
+            return;
+        }
+
+        try {
+            const res = await fetch(API_BASE + "/api/auth/login", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ college_id: collegeId, password })
+            });
+
+            const data = await res.json();
+            if (!res.ok) {
+                setStatus(data.error || "Login failed.", true);
+                return;
+            }
+
+            localStorage.setItem("token", data.access_token);
+            localStorage.setItem("user", JSON.stringify(data.user));
+
+            setStatus("Login successful.");
+            window.location.href = (data.user.role === "faculty") ? "faculty.html" : "student.html";
+        } catch (err) {
+            console.error(err);
+            setStatus("Network or server error during login.", true);
+        }
+    }
+</script>
+</body>
+</html>
+

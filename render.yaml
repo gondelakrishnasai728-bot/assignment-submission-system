@@ -1,0 +1,15 @@
+# Render.com - Blueprint for deployment (optional)
+# Add DATABASE_URL, SECRET_KEY, JWT_SECRET_KEY, AI_SERVICE_URL in Dashboard
+
+services:
+  - type: web
+    name: assignment-backend
+    env: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn -w 1 -b 0.0.0.0:$PORT run:app
+
+  - type: web
+    name: assignment-ai
+    env: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m ai_service.ai_app

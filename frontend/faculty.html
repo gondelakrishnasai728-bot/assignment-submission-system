@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <title>Faculty Dashboard - Secure Assignment System</title>
+    <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="layout">
+    <div class="card">
+        <div class="header-row">
+            <div>
+                <h1>Faculty Dashboard</h1>
+                <p class="subtitle" id="welcome"></p>
+            </div>
+            <button class="btn-secondary small" onclick="logout()">Logout</button>
+        </div>
+
+        <div class="two-col">
+            <div>
+                <div class="section">
+                    <h2>Assignments & deadlines</h2>
+                    <p>Create assignments and set the last date & time for submissions.</p>
+
+                    <div class="form-grid">
+                        <div>
+                            <label for="new_title">New assignment title</label>
+                            <input id="new_title" type="text" placeholder="e.g. Secure Coding Report" />
+                        </div>
+                        <div>
+                            <label for="new_deadline">Deadline (local time)</label>
+                            <input id="new_deadline" type="datetime-local" />
+                        </div>
+                    </div>
+                    <div class="btn-row">
+                        <button class="btn-primary" onclick="createAssignment()">Create assignment</button>
+                    </div>
+                    <div id="assign_status" class="status small"></div>
+
+                    <table id="assign_table">
+                        <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Title</th>
+                            <th>Deadline</th>
+                        </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div>
+                <div class="section">
+                    <h2>Submissions & plagiarism</h2>
+                    <p>View all submissions, download (integrity-checked), and assign grades.</p>
+                    <table id="subs_table">
+                        <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Student</th>
+                            <th>Assignment</th>
+                            <th>Status</th>
+                            <th>Plagiarism</th>
+                            <th>Grade</th>
+                            <th>Actions</th>
+                        </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                    <div id="subs_status" class="status small"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    const API_BASE = "";
+
+    function requireAuth() {
+        const token = localStorage.getItem("token");
+        const user = localStorage.getItem("user");
+        if (!token || !user) {
+            window.location.href = "login.html";
+            return null;
+        }
+        try {
+            const parsed = JSON.parse(user);
+            if (parsed.role !== "faculty") {
+                window.location.href = "login.html";
+                return null;
+            }
+            document.getElementById("welcome").textContent =
+                "Signed in as " + parsed.name + " (" + parsed.college_id + ")";
+            return { token, user: parsed };
+        } catch {
+            window.location.href = "login.html";
+            return null;
+        }
+    }
+
+    function logout() {
+        localStorage.removeItem("token");
+        localStorage.removeItem("user");
+        window.location.href = "login.html";
+    }
+
+    function setStatus(id, msg, isError) {
+        const el = document.getElementById(id);
+        el.textContent = msg || "";
+        el.className = "status small " + (isError ? "error" : "success");
+    }
+
+    function formatRisk(risk, pct) {
+        if (!risk) return "-";
+        let cls = "pill-low";
+        if (risk.toLowerCase() === "medium") cls = "pill-medium";
+        if (risk.toLowerCase() === "high") cls = "pill-high";
+        const pctText = (pct !== null && pct !== undefined) ? pct + "%" : "N/A";
+        return "<span class='pill " + cls + "'>" + risk + " (" + pctText + ")</span>";
+    }
+
+    async function createAssignment() {
+        const auth = requireAuth();
+        if (!auth) return;
+
+        const title = document.getElementById("new_title").value.trim();
+        const deadlineLocal = document.getElementById("new_deadline").value;
+        if (!title) return setStatus("assign_status", "Title is required.", true);
+
+        let deadlineIso = null;
+        if (deadlineLocal) {
+            const dt = new Date(deadlineLocal);
+            deadlineIso = dt.toISOString();
+        }
+
+        setStatus("assign_status", "Creating assignment...");
+        try {
+            const res = await fetch(API_BASE + "/api/faculty/assignments", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": "Bearer " + auth.token
+                },
+                body: JSON.stringify({ title, description: "", deadline_at: deadlineIso })
+            });
+            const data = await res.json();
+            if (!res.ok) return setStatus("assign_status", data.error || "Failed to create assignment.", true);
+
+            setStatus("assign_status", "Assignment created.");
+            document.getElementById("new_title").value = "";
+            document.getElementById("new_deadline").value = "";
+            await loadAssignments();
+        } catch (err) {
+            console.error(err);
+            setStatus("assign_status", "Network or server error while creating assignment.", true);
+        }
+    }
+
+    async function loadAssignments() {
+        const auth = requireAuth();
+        if (!auth) return;
+        try {
+            const res = await fetch(API_BASE + "/api/faculty/assignments", {
+                headers: { "Authorization": "Bearer " + auth.token }
+            });
+            const data = await res.json();
+            if (!res.ok) return setStatus("assign_status", data.error || "Failed to load assignments.", true);
+
+            const tbody = document.querySelector("#assign_table tbody");
+            tbody.innerHTML = "";
+            (data.assignments || []).forEach(a => {
+                const tr = document.createElement("tr");
+                tr.innerHTML =
+                    "<td>" + a.id + "</td>" +
+                    "<td>" + a.title + "</td>" +
+                    "<td>" + (a.deadline_at || "-") + "</td>";
+                tbody.appendChild(tr);
+            });
+        } catch (err) {
+            console.error(err);
+            setStatus("assign_status", "Network or server error while loading assignments.", true);
+        }
+    }
+
+    async function loadSubmissions() {
+        const auth = requireAuth();
+        if (!auth) return;
+        setStatus("subs_status", "Loading submissions...");
+        try {
+            const res = await fetch(API_BASE + "/api/faculty/submissions", {
+                headers: { "Authorization": "Bearer " + auth.token }
+            });
+            const data = await res.json();
+            if (!res.ok) return setStatus("subs_status", data.error || "Failed to load submissions.", true);
+
+            const tbody = document.querySelector("#subs_table tbody");
+            tbody.innerHTML = "";
+            (data.submissions || []).forEach(s => {
+                const tr = document.createElement("tr");
+                tr.innerHTML =
+                    "<td>" + s.id + "</td>" +
+                    "<td>" + (s.student_name || s.student_college_id || "-") + "</td>" +
+                    "<td>" + s.assignment_id + "</td>" +
+                    "<td>" + s.status + "</td>" +
+                    "<td>" + formatRisk(s.plagiarism_risk, s.plagiarism_percentage) + "</td>" +
+                    "<td>" + (s.grade || "-") + "</td>" +
+                    "<td>" +
+                      "<button class='btn-secondary small' style='padding:0.2rem 0.6rem;' onclick='download(" + s.id + ")'>Download</button><br/>" +
+                      "<input type='text' placeholder='Grade' style='width:60px;margin-top:4px;' id='grade_" + s.id + "' /> " +
+                      "<button class='btn-secondary small' style='padding:0.2rem 0.6rem;margin-top:4px;' onclick='grade(" + s.id + ")'>Save</button>" +
+                    "</td>";
+                tbody.appendChild(tr);
+            });
+            setStatus("subs_status", "");
+        } catch (err) {
+            console.error(err);
+            setStatus("subs_status", "Network or server error while loading submissions.", true);
+        }
+    }
+
+    async function download(submissionId) {
+        const auth = requireAuth();
+        if (!auth) return;
+        try {
+            const res = await fetch(API_BASE + "/api/faculty/submissions/" + submissionId + "/download", {
+                headers: { "Authorization": "Bearer " + auth.token }
+            });
+            if (!res.ok) {
+                const data = await res.json().catch(() => ({}));
+                setStatus("subs_status", data.error || "Download failed.", true);
+                return;
+            }
+            const blob = await res.blob();
+            const url = URL.createObjectURL(blob);
+            window.open(url, "_blank");
+        } catch (err) {
+            console.error(err);
+            setStatus("subs_status", "Network or server error while downloading.", true);
+        }
+    }
+
+    async function grade(submissionId) {
+        const auth = requireAuth();
+        if (!auth) return;
+        const gradeInput = document.getElementById("grade_" + submissionId);
+        const grade = (gradeInput.value || "").trim();
+        if (!grade) return setStatus("subs_status", "Grade is required.", true);
+
+        setStatus("subs_status", "Saving grade...");
+        try {
+            const res = await fetch(API_BASE + "/api/faculty/submissions/" + submissionId + "/grade", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": "Bearer " + auth.token
+                },
+                body: JSON.stringify({ grade })
+            });
+            const data = await res.json();
+            if (!res.ok) return setStatus("subs_status", data.error || "Failed to save grade.", true);
+            setStatus("subs_status", "Grade saved.");
+            await loadSubmissions();
+        } catch (err) {
+            console.error(err);
+            setStatus("subs_status", "Network or server error while saving grade.", true);
+        }
+    }
+
+    requireAuth();
+    loadAssignments();
+    loadSubmissions();
+</script>
+</body>
+</html>
+

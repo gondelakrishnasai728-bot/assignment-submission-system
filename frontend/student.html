@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <title>Student Dashboard - Secure Assignment System</title>
+    <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="layout">
+    <div class="card">
+        <div class="header-row">
+            <div>
+                <h1>Student Dashboard</h1>
+                <p class="subtitle" id="welcome"></p>
+            </div>
+            <button class="btn-secondary small" onclick="logout()">Logout</button>
+        </div>
+
+        <div class="two-col">
+            <div>
+                <div class="section">
+                    <h2>Upload assignment</h2>
+                    <p>Submit as PDF/DOCX. Stored securely + integrity and plagiarism checks run server-side.</p>
+                    <div class="form-grid">
+                        <div>
+                            <label for="assignment_select">Select assignment (by faculty)</label>
+                            <select id="assignment_select">
+                                <option value="">-- Load assignments --</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="file">Assignment file (PDF / DOCX)</label>
+                            <input id="file" type="file" accept=".pdf,.docx" />
+                        </div>
+                    </div>
+                    <div class="btn-row">
+                        <button class="btn-primary" onclick="upload()">Upload securely</button>
+                    </div>
+                    <div id="upload_status" class="status small"></div>
+                </div>
+            </div>
+
+            <div>
+                <div class="section">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
+                        <h2 style="margin: 0;">Your submissions</h2>
+                        <button class="btn-secondary small" onclick="loadSubmissions()" style="padding: 0.3rem 0.8rem;">Refresh</button>
+                    </div>
+                    <p>You can only view your own submissions, plagiarism status, and grade.</p>
+                    <table id="submissions_table">
+                        <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Assignment</th>
+                            <th>Uploaded</th>
+                            <th>Status</th>
+                            <th>Plagiarism</th>
+                            <th>Grade</th>
+                        </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                    <div id="list_status" class="status small"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    const API_BASE = "";
+
+    function requireAuth() {
+        const token = localStorage.getItem("token");
+        const user = localStorage.getItem("user");
+        if (!token || !user) {
+            window.location.href = "login.html";
+            return null;
+        }
+        try {
+            const parsed = JSON.parse(user);
+            if (parsed.role !== "student") {
+                window.location.href = "login.html";
+                return null;
+            }
+            document.getElementById("welcome").textContent =
+                "Signed in as " + parsed.name + " (" + parsed.college_id + ")";
+            return { token, user: parsed };
+        } catch {
+            window.location.href = "login.html";
+            return null;
+        }
+    }
+
+    function logout() {
+        localStorage.removeItem("token");
+        localStorage.removeItem("user");
+        window.location.href = "login.html";
+    }
+
+    function setStatus(id, msg, isError) {
+        const el = document.getElementById(id);
+        el.textContent = msg || "";
+        el.className = "status small " + (isError ? "error" : "success");
+    }
+
+    async function upload() {
+        const auth = requireAuth();
+        if (!auth) return;
+
+        const assignmentId = document.getElementById("assignment_select").value.trim();
+        const fileInput = document.getElementById("file");
+
+        if (!assignmentId) return setStatus("upload_status", "Please select an assignment.", true);
+        if (!fileInput.files || fileInput.files.length === 0) return setStatus("upload_status", "Please choose a file.", true);
+
+        setStatus("upload_status", "Uploading...");
+
+        const formData = new FormData();
+        formData.append("file", fileInput.files[0]);
+
+        try {
+            const res = await fetch(API_BASE + "/api/student/assignments/" + encodeURIComponent(assignmentId) + "/upload", {
+                method: "POST",
+                headers: { "Authorization": "Bearer " + auth.token },
+                body: formData
+            });
+            const data = await res.json();
+            if (!res.ok) return setStatus("upload_status", data.error || "Upload failed.", true);
+            setStatus("upload_status", data.message || "Upload succeeded.");
+            await loadSubmissions();
+        } catch (err) {
+            console.error(err);
+            setStatus("upload_status", "Network or server error during upload.", true);
+        }
+    }
+
+    function formatRisk(risk, pct) {
+        if (!risk && (pct === null || pct === undefined)) return "<span class='muted'>Pending...</span>";
+        if (!risk) {
+            // If we have percentage but no risk level, show percentage anyway
+            const pctText = (pct !== null && pct !== undefined) ? pct.toFixed(1) + "%" : "N/A";
+            return "<span class='pill pill-low'>" + pctText + "</span>";
+        }
+        let cls = "pill-low";
+        if (risk.toLowerCase() === "medium") cls = "pill-medium";
+        if (risk.toLowerCase() === "high") cls = "pill-high";
+        const pctText = (pct !== null && pct !== undefined) ? pct.toFixed(1) + "%" : "N/A";
+        return "<span class='pill " + cls + "'>" + risk + " (" + pctText + ")</span>";
+    }
+
+    async function loadSubmissions() {
+        const auth = requireAuth();
+        if (!auth) return;
+
+        setStatus("list_status", "Loading...");
+        try {
+            const res = await fetch(API_BASE + "/api/student/submissions", {
+                headers: { "Authorization": "Bearer " + auth.token }
+            });
+            const data = await res.json();
+            if (!res.ok) return setStatus("list_status", data.error || "Failed to load submissions.", true);
+
+            const tbody = document.querySelector("#submissions_table tbody");
+            tbody.innerHTML = "";
+            (data.submissions || []).forEach(s => {
+                const tr = document.createElement("tr");
+                tr.innerHTML =
+                    "<td>" + s.id + "</td>" +
+                    "<td>" + s.assignment_id + "</td>" +
+                    "<td>" + (s.uploaded_at || "-") + "</td>" +
+                    "<td>" + s.status + "</td>" +
+                    "<td>" + formatRisk(s.plagiarism_risk, s.plagiarism_percentage) + "</td>" +
+                    "<td>" + (s.grade || "-") + "</td>";
+                tbody.appendChild(tr);
+            });
+
+            setStatus("list_status", (data.submissions || []).length ? "" : "No submissions yet.");
+        } catch (err) {
+            console.error(err);
+            setStatus("list_status", "Network or server error while loading submissions.", true);
+        }
+    }
+
+    // Auto-refresh submissions every 3 seconds if there are any with PENDING_ANALYSIS status
+    let autoRefreshInterval = null;
+    
+    function startAutoRefresh() {
+        if (autoRefreshInterval) clearInterval(autoRefreshInterval);
+        autoRefreshInterval = setInterval(() => {
+            const tbody = document.querySelector("#submissions_table tbody");
+            const hasPending = Array.from(tbody.querySelectorAll("tr")).some(tr => {
+                const statusCell = tr.cells[3];
+                return statusCell && statusCell.textContent.includes("PENDING");
+            });
+            if (hasPending) {
+                loadSubmissions();
+            }
+        }, 3000);
+    }
+    
+    function stopAutoRefresh() {
+        if (autoRefreshInterval) {
+            clearInterval(autoRefreshInterval);
+            autoRefreshInterval = null;
+        }
+    }
+
+    async function loadAssignments() {
+        const auth = requireAuth();
+        if (!auth) return;
+        try {
+            const res = await fetch(API_BASE + "/api/student/assignments", {
+                headers: { "Authorization": "Bearer " + auth.token }
+            });
+            const data = await res.json();
+            if (!res.ok) return;
+            const sel = document.getElementById("assignment_select");
+            sel.innerHTML = '<option value="">-- Select assignment --</option>';
+            (data.assignments || []).forEach(a => {
+                const opt = document.createElement("option");
+                opt.value = a.id;
+                opt.textContent = a.id + ": " + a.title + (a.created_by ? " (by " + a.created_by + ")" : "");
+                sel.appendChild(opt);
+            });
+        } catch (err) { console.error(err); }
+    }
+
+    requireAuth();
+    loadAssignments();
+    loadSubmissions();
+    startAutoRefresh();
+</script>
+</body>
+</html>
+
