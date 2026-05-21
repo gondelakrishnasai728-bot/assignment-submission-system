@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 
 from flask import Blueprint, Response, current_app, request, send_file
@@ -109,10 +110,21 @@ def list_all_submissions():
                 "grade": s.grade,
                 "plagiarism_percentage": s.plagiarism_percentage,
                 "plagiarism_risk": s.plagiarism_risk,
+                "plagiarism_match": _parse_plagiarism_match(s.ai_report_json),
                 "message_to_student": s.message_to_student,
             }
         )
     return {"submissions": result}, 200
+
+
+def _parse_plagiarism_match(ai_report_json):
+    if not ai_report_json:
+        return None
+    try:
+        report = json.loads(ai_report_json)
+        return report.get("most_similar_source")
+    except (json.JSONDecodeError, TypeError):
+        return None
 
 
 @faculty_bp.get("/submissions/<int:submission_id>/download")

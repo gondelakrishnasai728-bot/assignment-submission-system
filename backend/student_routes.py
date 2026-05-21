@@ -1,3 +1,4 @@
+import json
 import threading
 from datetime import datetime
 
@@ -41,8 +42,7 @@ def _run_plagiarism_analysis_async(submission_id: int):
                 print(f"[PLAGIARISM] Submission {submission_id}: Text extraction failed")
                 return
 
-            # Build simple corpus: all other submissions for the same assignment
-            # plus potentially other reference texts (could be extended).
+            # Compare against other uploads' CONTENT (text + file hash), not submission IDs.
             other_submissions = (
                 Submission.query.filter(
                     Submission.assignment_id == submission.assignment_id,
@@ -53,16 +53,26 @@ def _run_plagiarism_analysis_async(submission_id: int):
 
             corpus = []
             for s in other_submissions:
-                text = extract_text_from_submission(s.stored_filename)
-                if text:
-                    corpus.append({"id": s.id, "text": text})
+                other_text = extract_text_from_submission(s.stored_filename)
+                if other_text:
+                    corpus.append(
+                        {
+                            "text": other_text,
+                            "label": s.original_filename,
+                            "file_hash": s.file_hash,
+                        }
+                    )
 
-            print(f"[PLAGIARISM] Submission {submission_id}: Extracted text ({len(extracted)} chars), corpus size: {len(corpus)}")
+            print(
+                f"[PLAGIARISM] Submission {submission_id}: "
+                f"text {len(extracted)} chars, comparing to {len(corpus)} other document(s) by content"
+            )
 
             payload = {
                 "submission_id": submission.id,
                 "text": extracted,
                 "corpus": corpus,
+                "current_file_hash": submission.file_hash,
             }
 
             ai_url = current_app.config["AI_SERVICE_URL"]
@@ -85,21 +95,34 @@ def _run_plagiarism_analysis_async(submission_id: int):
 
             plagiarism_percentage = result.get("plagiarism_percentage", 0.0)
             risk_level = result.get("risk_level", "Low")
+            match_type = result.get("match_type", "text_similarity")
+            similar = result.get("most_similar_source") or {}
+            match_label = similar.get("label", "")
 
             submission.plagiarism_percentage = plagiarism_percentage
             submission.plagiarism_risk = risk_level
-            submission.ai_report_json = str(result)
+            submission.ai_report_json = json.dumps(result)
 
             if risk_level in ("Medium", "High"):
                 submission.status = "PLAGIARISED"
-                submission.message_to_student = (
-                    f"Your submission was rejected due to {plagiarism_percentage}% "
-                    f"similarity (risk: {risk_level}). Please review and resubmit."
-                )
+                if match_type == "exact_duplicate_content":
+                    submission.message_to_student = (
+                        f"Your file has identical content to another upload "
+                        f"({match_label}). Submission rejected."
+                    )
+                else:
+                    preview = similar.get("content_preview", "")
+                    submission.message_to_student = (
+                        f"Your document content is {plagiarism_percentage}% similar to "
+                        f"'{match_label}' (risk: {risk_level}). "
+                        f"{('Matched excerpt: ' + preview) if preview else ''} "
+                        "Please revise and resubmit."
+                    )
             else:
                 submission.status = "SUCCESS"
                 submission.message_to_student = (
-                    f"Plagiarism check completed. Similarity: {plagiarism_percentage}%, risk: {risk_level}."
+                    f"Plagiarism check completed on your document content. "
+                    f"Similarity: {plagiarism_percentage}%, risk: {risk_level}."
                 )
 
             db.session.commit()
@@ -222,8 +245,20 @@ def list_my_submissions():
                 "grade": s.grade,
                 "plagiarism_percentage": s.plagiarism_percentage,
                 "plagiarism_risk": s.plagiarism_risk,
+                "plagiarism_match": _parse_plagiarism_match(s.ai_report_json),
                 "message_to_student": s.message_to_student,
             }
         )
     return {"submissions": result}, 200
+
+
+def _parse_plagiarism_match(ai_report_json):
+    """Expose content-based match info (filename / excerpt), not submission IDs."""
+    if not ai_report_json:
+        return None
+    try:
+        report = json.loads(ai_report_json)
+        return report.get("most_similar_source")
+    except (json.JSONDecodeError, TypeError):
+        return None
 

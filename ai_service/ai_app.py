@@ -17,9 +17,10 @@ def create_ai_app():
         Expected JSON body:
         {
           "submission_id": int,
-          "text": "extracted text of submission",
+          "text": "extracted text of current upload",
+          "current_file_hash": "sha256 hex of current file",
           "corpus": [
-             {"id": int, "text": "previous submission or reference text"},
+             {"text": "...", "label": "filename.pdf", "file_hash": "..."},
              ...
           ]
         }
@@ -29,16 +30,24 @@ def create_ai_app():
             submission_id = data.get("submission_id")
             text = data.get("text", "")
             corpus = data.get("corpus", [])
+            current_file_hash = data.get("current_file_hash")
 
             if not isinstance(corpus, list):
                 return jsonify({"error": "corpus must be a list"}), 400
 
-            # Allow empty text - plagiarism.py will handle it gracefully
             if not text:
                 text = ""
 
-            print(f"[AI_SERVICE] Analyzing submission {submission_id}, text length: {len(text)}, corpus size: {len(corpus)}")
-            result = analyze_submission(submission_id, text, corpus)
+            print(
+                f"[AI_SERVICE] Content-based check: submission {submission_id}, "
+                f"text {len(text)} chars, corpus {len(corpus)} docs"
+            )
+            result = analyze_submission(
+                submission_id,
+                text,
+                corpus,
+                current_file_hash=current_file_hash,
+            )
             print(f"[AI_SERVICE] Result: {result}")
             return jsonify(result), 200
         except Exception as e:
